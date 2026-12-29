@@ -57,11 +57,14 @@ jobs:
           if [ -n "$HF_TOKEN" ]; then
             askpass=$(mktemp)
             trap 'rm -f "$askpass"' EXIT
-            printf '#!/bin/sh\ncase "$1" in *Username*) echo "bindeptrai" ;; *) echo "$HF_TOKEN" ;; esac\n' > "$askpass"
+            printf '#!/bin/sh\ncase "$1" in *Username*|*username*) echo "bindeptrai" ;; *) echo "$HF_TOKEN" ;; esac\n' > "$askpass"
             chmod +x "$askpass"
-            git lfs install --local
-            GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 git lfs push https://huggingface.co/spaces/bindeptrai/OA-PREDICTON-MLOps HEAD
-            GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 git push https://huggingface.co/spaces/bindeptrai/OA-PREDICTON-MLOps HEAD:refs/heads/main
+            HF_REMOTE="https://bindeptrai@huggingface.co/spaces/bindeptrai/OA-PREDICTON-MLOps"
+            oids=$(git lfs ls-files -l | awk '{print $1}' | tr '\n' ' ')
+            if [ -n "$oids" ]; then
+              GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 git lfs push --object-id "$HF_REMOTE" $oids
+            fi
+            GIT_LFS_SKIP_PUSH=1 GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 git push "$HF_REMOTE" HEAD:refs/heads/main
           else
             echo "HF_TOKEN secret is not configured; skipping Hugging Face Space sync."
           fi
