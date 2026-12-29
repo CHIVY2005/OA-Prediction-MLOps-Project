@@ -53,18 +53,36 @@ jobs:
       - name: Sync to Hugging Face Space
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           if [ -n "$HF_TOKEN" ]; then
-            askpass=$(mktemp)
-            trap 'rm -f "$askpass"' EXIT
-            printf '#!/bin/sh\ncase "$1" in *Username*|*username*) echo "bindeptrai" ;; *) echo "$HF_TOKEN" ;; esac\n' > "$askpass"
-            chmod +x "$askpass"
-            HF_REMOTE="https://bindeptrai@huggingface.co/spaces/bindeptrai/OA-PREDICTON-MLOps"
-            oids=$(git lfs ls-files -l | awk '{print $1}' | tr '\n' ' ')
-            if [ -n "$oids" ]; then
-              GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 git lfs push --object-id "$HF_REMOTE" $oids
-            fi
-            GIT_LFS_SKIP_PUSH=1 GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 git push "$HF_REMOTE" HEAD:refs/heads/main
+            python3 -m venv /tmp/hfenv
+            /tmp/hfenv/bin/pip install --quiet huggingface_hub
+            /tmp/hfenv/bin/python - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          api.upload_folder(
+              folder_path=".",
+              repo_id="bindeptrai/OA-PREDICTON-MLOps",
+              repo_type="space",
+              ignore_patterns=[
+                  ".git", ".git/**",
+                  ".github", ".github/**",
+                  ".dvc", ".dvc/**",
+                  ".venv", ".venv/**",
+                  ".pytest_cache", ".pytest_cache/**",
+                  "scratch", "scratch/**",
+                  "data/feedback/**",
+                  "**/__pycache__/**",
+                  "*.pyc",
+              ],
+              delete_patterns="*",
+              commit_message=f"Sync from {os.environ['GITHUB_REPO']} ({os.environ['HEAD_SHA'][:7]})",
+          )
+          PY
           else
             echo "HF_TOKEN secret is not configured; skipping Hugging Face Space sync."
           fi
