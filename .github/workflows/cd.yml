@@ -25,6 +25,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
+          lfs: true
 
       - name: Log in to the Container registry
         uses: docker/login-action@v4
@@ -58,6 +59,8 @@ jobs:
             trap 'rm -f "$askpass"' EXIT
             printf '#!/bin/sh\ncase "$1" in *Username*) echo "bindeptrai" ;; *) echo "$HF_TOKEN" ;; esac\n' > "$askpass"
             chmod +x "$askpass"
+            git lfs install --local
+            GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 git lfs push https://huggingface.co/spaces/bindeptrai/OA-PREDICTON-MLOps HEAD
             GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 git push https://huggingface.co/spaces/bindeptrai/OA-PREDICTON-MLOps HEAD:refs/heads/main
           else
             echo "HF_TOKEN secret is not configured; skipping Hugging Face Space sync."

@@ -229,6 +229,7 @@ models/**
 !models/**/
 !models/**/*.dvc
 !models/**/.gitkeep
+!models/best_knee_model.pth
 
 # Ignore các file log và cache
 logs/*

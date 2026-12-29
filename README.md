@@ -73,9 +73,26 @@ Run tests:
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-## Training
+## Model Performance & Training
 
-To train a quick verification model:
+The production checkpoint (`models/best_knee_model.pth`, `15.60 MiB` via Git LFS) was trained with 2-stage fine-tuning (`EfficientNet-B0`, `224x224`, 5 KL grades `0-4`, Stage 1 head warm-up for 4 epochs + Stage 2 full backbone fine-tuning with cosine LR and sqrt class weighting) in `experiments/notebooks/02_colab_train_efficientnet_b0.ipynb` (see `experiments/training_curves.png`):
+
+- **Dataset (`KneeKL224`):** `train` = 5,778 | `val` = 826 | `test` = 1,656 | `auto_test` = 1,526 (MD5 leakage check: 0 overlap).
+- **Best Validation Checkpoint (Stage 2 Epoch 11 / overall Epoch 15):** `Val Macro-F1 = 0.6578`, `Val Acc = 63.32%`.
+- **Test Set (`1,656` images):**
+  - Standard: **Accuracy `67.51%`** | **Macro-F1 `0.6706`** | **Weighted-F1 `0.6663`** | **QWK `0.8199`**
+  - TTA (original + horizontal flip): **Accuracy `67.69%`** | **Macro-F1 `0.6675`** | **QWK `0.8245`**
+- **Auto-Test Set (`1,526` images):**
+  - Standard: **Accuracy `65.60%`** | **Macro-F1 `0.6588`** | **QWK `0.8112`**
+  - TTA: **Accuracy `67.37%`** | **Macro-F1 `0.6749`** | **QWK `0.8189`**
+
+### Colab End-to-End Fine-Tuning (Recommended)
+
+Open `experiments/notebooks/02_colab_train_efficientnet_b0.ipynb` in Google Colab (T4 GPU) and run all cells to automatically download `KneeKL224`, fine-tune `EfficientNet-B0`, evaluate `test`/`auto_test`, inspect Grad-CAM, and export `best_knee_model.pth`.
+
+### Local Quick Training
+
+To train a quick verification model locally:
 
 1. Check `configs/config.yml` and use `fraction: 0.02` for fast mode.
 2. Run:
@@ -117,25 +134,20 @@ If data drift is detected (where the proportion of drifted features exceeds the 
 
 ## Deployment And Push
 
-This repo uses dual push remotes:
+This repo supports automated CI/CD, Hugging Face Space Docker hosting, and static frontend deployment on Vercel:
 
-- GitHub: source control and CI/CD checks.
-- Hugging Face Space: live Docker app hosting.
-
-Current push setup:
+- **GitHub CI/CD (`.github/workflows/`):**
+  - `ci.yml`: Runs `flake8` and `pytest` on Python `3.12`.
+  - `cd.yml`: Builds and pushes the Docker image (`python:3.12-slim-bookworm`) to GHCR and automatically syncs `main` (including Git LFS model weights) to Hugging Face Space when `HF_TOKEN` is set.
+  - `keep-alive.yml`: Pings `/health` every 12 hours (`0 */12 * * *`) so the free `cpu-basic` Space stays awake.
+- **Vercel Static Frontend (`vercel.json`):** Serves `deployment/web_ui/` as a static site (`@vercel/static`) that calls the Hugging Face Space backend directly and auto-wakes `/health` if needed.
+- **Manual Dual-Remote Push (Optional):**
 
 ```bash
 git remote set-url --add --push origin https://github.com/CHIVY2005/OA-Prediction-MLOps-Project.git
 git remote set-url --add --push origin https://huggingface.co/spaces/bindeptrai/OA-PREDICTON-MLOps
-```
-
-Then:
-
-```bash
 git push origin main
 ```
-
-This pushes the same commit to both GitHub and Hugging Face Space.
 
 ## Docker
 
@@ -147,7 +159,8 @@ docker compose -f deployment/docker/docker-compose.yml up --build
 
 ## Data
 
-The full dataset is large. DVC (Data Version Control) is used to track the `data/kneeKL224/test/` folder and model weights (`models/best_knee_model.pth`) to keep the Git repository lightweight.
+The full dataset is large. DVC (Data Version Control) tracks `data/kneeKL224/test/` to keep Git lightweight, while the trained production model (`models/best_knee_model.pth`, `15.60 MiB`) is tracked via **Git LFS** (`.gitattributes`) so Hugging Face Space loads it directly on startup.
 For training on the full dataset, download KneeKL224 from:
 
 - https://data.mendeley.com/datasets/56rmx5bjcr/1
+- Or run `experiments/notebooks/02_colab_train_efficientnet_b0.ipynb` (auto-downloads the dataset).

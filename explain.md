@@ -6,8 +6,9 @@ This document provides an overview of the purpose and functionality of each file
 
 - **.github/**: Contains GitHub-specific configurations (e.g., issue templates, workflows for CI/CD).
   - **workflows/**: CI/CD pipelines.
-    - `ci.yml`: Automated testing and linting.
-    - `cd.yml`: Automated Docker building and push. Pipelines send rich, colored Discord alerts (Passed/Failed) to `#ci-cd_alerts`.
+    - `ci.yml`: Automated testing (`pytest`) and linting (`flake8`) on Python 3.12.
+    - `cd.yml`: Automated Docker build/push to GHCR and Git LFS sync to Hugging Face Space.
+    - `keep-alive.yml`: Scheduled cron every 12 hours (`0 */12 * * *`) waking/verifying `/health` on Hugging Face Space.
 - **configs/**: Configuration files for the project.
   - `config.yml`: Main configuration file defining data, model, and training parameters.
 - **data/**: Stores the dataset used for training and evaluation.
@@ -22,11 +23,13 @@ This document provides an overview of the purpose and functionality of each file
     - `index.html`: Main HTML file served by FastAPI in production.
     - `assets/`: Static assets (CSS, JavaScript, images) for the web UI.
 - **experiments/**: For research and experimentation.
-  - **notebooks/**: Jupyter notebooks for data exploration, model prototyping, etc.
-    - `01_data_exlporation.ipynb`: Initial data exploration and analysis.
+  - **notebooks/**: Jupyter notebooks for data exploration and full training.
+    - `01_data_exlporation.ipynb`: Initial data exploration, leakage check, and quick prototyping.
+    - `02_colab_train_efficientnet_b0.ipynb`: End-to-end Google Colab 2-stage fine-tuning notebook (`EfficientNet-B0`, auto-download KneeKL224, evaluation & Grad-CAM).
+  - `training_curves.png`: Loss, Validation Accuracy, Macro-F1, and QWK curves from the latest training run.
   - **mlruns/**: MLflow tracking data (automatically generated during training).
 - **models/**: Stores trained model weights.
-  - `best_knee_model.pth`: The best model checkpoint saved during training.
+  - `best_knee_model.pth`: Production EfficientNet-B0 checkpoint (`15.60 MiB`, tracked via Git LFS; Test Acc `67.51%`, Macro-F1 `0.6706`, QWK `0.8199`).
 - **pipelines/**: Scripts for orchestrating workflows (e.g., training, evaluation, deployment).
 - **src/**: Core source code of the project (a reusable library).
   - **config_loader.py**: Loads and processes the configuration from `configs/config.yml`.
@@ -46,7 +49,8 @@ This document provides an overview of the purpose and functionality of each file
 
 - `requirements.txt`: Single source of truth for all project dependencies (FastAPI, PyTorch, DVC, etc.).
 - `README.md`: Overview of the project and instructions for getting started.
-- `Dockerfile`: Root Dockerfile used by Hugging Face Spaces. It exposes port `7860` and runs `deployment.api.main:app`.
+- `Dockerfile`: Root Dockerfile (`python:3.12-slim-bookworm`) used by Hugging Face Spaces and CD. It exposes port `7860` and runs `deployment.api.main:app`.
+- `vercel.json` & `.vercelignore`: Static deployment config serving `deployment/web_ui/` on Vercel (`@vercel/static`).
 - `MLOPS_JOURNEY.md`: Document detailing the MLOps journey and lessons learned.
 - `change logs.md`: History of changes made to the project.
 - `LICENSE`: License information.

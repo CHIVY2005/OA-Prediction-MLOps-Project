@@ -5,6 +5,22 @@
 2. Adjustments: for adjust existing files, include codes and implements
 3. Intend: for what's to do next
 
+### 12-29-2026
+
+1. Add:
+- **Colab End-to-End Fine-Tuning Notebook** (`experiments/notebooks/02_colab_train_efficientnet_b0.ipynb`): Automated KneeKL224 download (Kaggle primary + Hugging Face fallback), MD5 leakage check, 2-stage fine-tuning (`EfficientNet-B0`, Stage 1 head warm-up + Stage 2 full backbone fine-tune with cosine LR, AMP, sqrt class weights, `label_smoothing=0.05`, Early Stopping), evaluation (`Test` & `Auto-Test`, Standard + TTA, QWK, confusion matrix), and Grad-CAM verification.
+- **Production Model Upgrade (`models/best_knee_model.pth`, 15.60 MiB via Git LFS)** & updated `experiments/training_curves.png`:
+  * Best validation checkpoint: `Val Macro-F1 = 0.6578`, `Val Acc = 63.32%`.
+  * `Test (1,656 images)`: Standard **Acc `67.51%`**, **Macro-F1 `0.6706`**, **QWK `0.8199`** (TTA: **Acc `67.69%`**, **QWK `0.8245`**).
+  * `Auto-Test (1,526 images)`: Standard **Acc `65.60%`**, **Macro-F1 `0.6588`**, **QWK `0.8112`** (TTA: **Acc `67.37%`**, **Macro-F1 `0.6749`**, **QWK `0.8189`**).
+- **Vercel Static Frontend Support** (`vercel.json`, `.vercelignore`, Web UI auto-routing + `/health` wake-up banner in `deployment/web_ui/`).
+- **12-Hour Keep-Alive Cron** (`.github/workflows/keep-alive.yml`): Automated schedule (`0 */12 * * *`) waking/verifying Hugging Face Space `/health`.
+
+2. Adjustments:
+- Updated `deployment/api/main.py` with `get_client_ip()` (`X-Forwarded-For` resolution), `/health` + CORS `OPTIONS` exemption in `ip_check_middleware`, `allow_credentials=False`, and `flake8` cleanup (`F824`).
+- Updated `.github/workflows/ci.yml` (`Python 3.12`, `actions/checkout@v7`, `setup-python@v7`, guarded Discord webhooks), `.github/workflows/cd.yml` (`lfs: true`, automated Git LFS sync to Hugging Face Space via `HF_TOKEN`), and `Dockerfile` (`python:3.12-slim-bookworm`).
+- Tracked `models/best_knee_model.pth` via Git LFS (`.gitattributes` / `.gitignore`) and removed obsolete `models/best_knee_model.pth.dvc`.
+
 ### 5-24-2026
 
 1. Add:

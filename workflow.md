@@ -100,13 +100,14 @@ Develop and train an osteoarthritis classification model using transfer learning
    - Freezes feature layers if configured.
    - Replaces classifier head with dropout and linear layer.
 
-4. **Training Process** (`src/train.py`):
-   - Loads data via `get_data_loaders()` from `data_loader.py`.
-   - Initializes model, loss function (weighted CrossEntropyLoss), optimizer.
-   - Training loop with validation after each epoch.
-   - Saves best model based on validation accuracy to `models/best_knee_model.pth`.
-   - Logs metrics and curve plots to MLflow.
-   - Sends training completion summaries to Discord.
+4. **Training Process (`src/train.py` & `experiments/notebooks/02_colab_train_efficientnet_b0.ipynb`)**:
+   - **Colab 2-Stage Full Fine-Tuning (Production Model)**:
+     * Downloads full `KneeKL224` (`train`: 5,778, `val`: 826, `test`: 1,656, `auto_test`: 1,526) and verifies 0 MD5 leakage.
+     * Uses sqrt inverse-frequency class weights (`power=0.5`), `label_smoothing=0.05`, and AMP mixed precision.
+     * Stage 1 warms up the classifier head (4 epochs, `lr=1e-3`); Stage 2 unfreezes all layers with differential LR (`features: 1e-4`, `classifier: 3e-4`), `CosineAnnealingLR`, and Early Stopping (`patience=7`).
+     * Benchmark: Best Val Macro-F1 `0.6578` (Val Acc `63.32%`); **Test** Standard Acc `67.51%`, Macro-F1 `0.6706`, QWK `0.8199` (TTA Acc `67.69%`, QWK `0.8245`); **Auto-Test** TTA Acc `67.37%`, Macro-F1 `0.6749`, QWK `0.8189`.
+   - **Local Smoke Training (`src/train.py`)**:
+     * Loads data via `get_data_loaders()`, logs metrics and curve plots to MLflow, and saves checkpoints to `models/best_knee_model.pth`.
 
 ---
 
@@ -131,30 +132,27 @@ Deploy the trained model as a REST API with a user-friendly web interface.
 
 2. **Docker Containerization** (`deployment/docker/`):
    - Root `Dockerfile`:
-     * Base image: `python:3.9-slim`.
+     * Base image: `python:3.12-slim-bookworm`.
      * Installs system dependencies and python dependencies.
      * Installs CPU-only PyTorch to speed up builds and reduce image sizes.
      * Exposes port `7860` for Hugging Face Spaces.
      * Runs `uvicorn deployment.api.main:app --host 0.0.0.0 --port 7860`.
 
-3. **CI/CD Pipeline** (`.github/workflows/`):
-   - `ci.yml`: Automated testing and linting on pull requests.
-   - `cd.yml`: Automated Docker image building and pushing to GitHub Container Registry (GHCR).
-   - Pipelines report status directly to Discord via rich, styled cards on the `#ci-cd_alerts` channel.
-   - Hugging Face Spaces deployment is handled via a dual-remote Git setup (`git push origin main` pushes to both GitHub and HF Spaces).
+3. **CI/CD & Keep-Alive Pipelines** (`.github/workflows/`):
+   - `ci.yml`: Automated testing (`pytest`) and linting (`flake8`) on Python `3.12`.
+   - `cd.yml`: Builds and pushes Docker image to GHCR and syncs `main` + Git LFS model weights to Hugging Face Space when `HF_TOKEN` is set.
+   - `keep-alive.yml`: Runs every 12 hours (`0 */12 * * *`) to wake/verify `/health` on Hugging Face Space.
 
-4. **Web Interface** (`deployment/web_ui/`):
-   - Simple HTML/CSS/JS interface with drag-and-drop upload.
+4. **Web Interface** (`deployment/web_ui/` & `vercel.json`):
+   - Static HTML/CSS/JS interface with drag-and-drop upload and auto-wake `/health` status banner (deployed on Vercel via `@vercel/static` or served directly at `/` by FastAPI on HF Space).
    - JavaScript sends images to `/predict` and renders the Grad-CAM heatmap overlay.
    - Feedback controls (thumbs up/down + grade selector dropdown) allow clinicians to correct predictions and submit corrections.
 
-5. **Dynamic Model Downloading on Startup**:
-   - To keep the Git repository lightweight while avoiding local DVC cache limitations on remote build servers, the API implements a dynamic model fetching system on startup:
-     * On launch, the app checks if `models/best_knee_model.pth` exists locally on the disk.
-     * If the model file is missing, it attempts to download the weights from remote sources in the following priority order:
-       1. **Public Download URL (`MODEL_DOWNLOAD_URL`)**: Downloads the binary file directly from a specified URL secret (e.g., DagsHub raw file link, OneDrive, or GitHub Release).
-       2. **MLflow Remote Server**: Connects to the MLflow Remote Tracking Server (DagsHub/Hugging Face) using credentials (`MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD`), queries all registered runs under `Knee_Osteoarthritis_Dev` sorted by `val_acc` descending, identifies the best run containing the model artifact, and downloads the `best_knee_model.pth` file.
-     * The downloaded model is cached locally on the container filesystem for subsequent runs, ensuring zero downtime and fully automated server bootstrapping.
+5. **Model Storage & Startup Fallback**:
+   - The production `models/best_knee_model.pth` (`15.60 MiB`) is tracked via **Git LFS** (`.gitattributes`), so Hugging Face Space loads it directly from disk on startup.
+   - If `models/best_knee_model.pth` is absent locally, `deployment/api/main.py` falls back to:
+     1. **Public Download URL (`MODEL_DOWNLOAD_URL`)**
+     2. **MLflow Remote Server (`MLFLOW_TRACKING_URI`)** under `Knee_Osteoarthritis_Dev`.
 
 ### Output
 - Production Space page at https://huggingface.co/spaces/bindeptrai/OA-PREDICTON-MLOps.
@@ -171,10 +169,8 @@ Ensure model performance and data health remain stable over time, detect drift i
 ### 1. Data Version Control (DVC)
 * **Purpose**: Machine learning models and datasets are heavy and binary, making them unsuitable for Git tracking (which bloats repo size and degrades performance). DVC separates code tracking (handled by Git) from data tracking.
 * **Mechanism**:
-  - Pointers (e.g., `data/kneeKL224/test.dvc`, `models/best_knee_model.pth.dvc`) contain the hash of the actual files and are tracked by Git.
-  - The actual data is stored in the remote cache directory (`dvc_remote/` in this project, which can be linked to AWS S3, Google Cloud Storage, or DagsHub storage).
-  - Developers retrieve the dataset and weights using `dvc pull`.
-  - This ensures git checkouts remain instantaneous and lightweight, while still maintaining complete reproducibility of data versions and model weights.
+  - Dataset pointers (e.g., `data/kneeKL224/test.dvc`) are tracked by Git while large test data stays in DVC storage (`dvc_remote/`).
+  - The production model binary (`models/best_knee_model.pth`, `15.60 MiB`) is tracked via **Git LFS** (`.gitattributes`) for direct container packaging on Hugging Face Space.
 
 ### 2. Data Drift & Datashift Detection (Evidently AI)
 * **Concept**: Data Drift (or Datashift) occurs when the statistical properties of production input data diverge from the training data over time. In medical imaging, this could be caused by new X-ray machines with different exposure settings, new patient demographics, or variation in image resolutions.
