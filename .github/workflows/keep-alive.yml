@@ -13,13 +13,17 @@ concurrency:
 jobs:
   ping-hf-space:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     env:
       HF_HEALTH_URL: ${{ vars.HF_SPACE_HEALTH_URL || 'https://bindeptrai-oa-predicton-mlops.hf.space/health' }}
+      HF_SPACE_API_URL: "https://huggingface.co/api/spaces/bindeptrai/OA-PREDICTON-MLOps"
 
     steps:
       - name: Wake and verify Hugging Face Space health
         run: |
+          space_stage=$(curl -sS -m 15 "$HF_SPACE_API_URL" | python3 -c "import sys, json; print(json.load(sys.stdin).get('runtime', {}).get('stage', 'unknown'))" 2>/dev/null || echo "unknown")
+          echo "Initial HF Space stage: $space_stage"
+
           max_attempts=18
           sleep_seconds=10
 
@@ -42,16 +46,21 @@ jobs:
             sleep "$sleep_seconds"
           done
 
-          echo "::error::Hugging Face Space did not become healthy after $max_attempts attempts."
+          space_stage=$(curl -sS -m 15 "$HF_SPACE_API_URL" | python3 -c "import sys, json; print(json.load(sys.stdin).get('runtime', {}).get('stage', 'unknown'))" 2>/dev/null || echo "unknown")
+          echo "::error::Hugging Face Space did not become healthy after $max_attempts attempts (current stage: $space_stage)."
           exit 1
 
       - name: Failure Notification
-        if: failure() && secrets.CI_CD_WEBHOOK != ''
+        if: failure()
+        env:
+          WEBHOOK: ${{ secrets.CI_CD_WEBHOOK }}
         run: |
-          curl -sS -H "Content-Type: application/json" -d '{
-            "embeds": [{
-              "title": "⚠️ Keep-Alive HF Space - Failed",
-              "color": 15158332,
-              "description": "Scheduled 12h health check could not wake or reach Hugging Face Space."
-            }]
-          }' "${{ secrets.CI_CD_WEBHOOK }}"
+          if [ -n "$WEBHOOK" ]; then
+            curl -sS -H "Content-Type: application/json" -d '{
+              "embeds": [{
+                "title": "⚠️ Keep-Alive HF Space - Failed",
+                "color": 15158332,
+                "description": "Scheduled 12h health check could not wake or reach Hugging Face Space."
+              }]
+            }' "$WEBHOOK"
+          fi
