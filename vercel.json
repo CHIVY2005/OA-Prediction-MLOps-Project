@@ -1,6 +1,24 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": null,
-  "buildCommand": null,
-  "outputDirectory": "deployment/web_ui"
+  "version": 2,
+  "builds": [
+    {
+      "src": "deployment/web_ui/index.html",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "deployment/web_ui/assets/**/*",
+      "use": "@vercel/static"
+    }
+  ],
+  "routes": [
+    {
+      "src": "^/assets/(.*)$",
+      "dest": "/deployment/web_ui/assets/$1"
+    },
+    {
+      "src": "^/(?:index\\.html)?$",
+      "dest": "/deployment/web_ui/index.html"
+    }
+  ]
 }
