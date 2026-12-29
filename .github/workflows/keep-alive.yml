@@ -1,0 +1,57 @@
+name: Keep Alive HF Space
+
+on:
+  schedule:
+    # Run every 12 hours (00:00 and 12:00 UTC = 07:00 and 19:00 GMT+7)
+    - cron: "0 */12 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: keep-alive-hf-space
+  cancel-in-progress: true
+
+jobs:
+  ping-hf-space:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      HF_HEALTH_URL: ${{ vars.HF_SPACE_HEALTH_URL || 'https://bindeptrai-oa-predicton-mlops.hf.space/health' }}
+
+    steps:
+      - name: Wake and verify Hugging Face Space health
+        run: |
+          max_attempts=18
+          sleep_seconds=10
+
+          for attempt in $(seq 1 "$max_attempts"); do
+            http_code=$(curl -sS -m 20 -o /tmp/health.json -w "%{http_code}" "$HF_HEALTH_URL" || echo "000")
+            body=$(head -c 200 /tmp/health.json 2>/dev/null || true)
+
+            echo "Attempt $attempt/$max_attempts -> HTTP $http_code | body: $body"
+
+            if [ "$http_code" = "200" ] && grep -q '"healthy"' /tmp/health.json; then
+              echo "Hugging Face Space is healthy and awake."
+              exit 0
+            fi
+
+            if [ "$http_code" = "403" ]; then
+              echo "::error::/health returned 403. Ensure deployment/api/main.py with /health IP exemption is pushed to Hugging Face Space."
+              exit 1
+            fi
+
+            sleep "$sleep_seconds"
+          done
+
+          echo "::error::Hugging Face Space did not become healthy after $max_attempts attempts."
+          exit 1
+
+      - name: Failure Notification
+        if: failure() && secrets.CI_CD_WEBHOOK != ''
+        run: |
+          curl -sS -H "Content-Type: application/json" -d '{
+            "embeds": [{
+              "title": "⚠️ Keep-Alive HF Space - Failed",
+              "color": 15158332,
+              "description": "Scheduled 12h health check could not wake or reach Hugging Face Space."
+            }]
+          }' "${{ secrets.CI_CD_WEBHOOK }}"

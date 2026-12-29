@@ -256,7 +256,6 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 # --- OFFLINE IP GEOLOCATION (VIETNAM ONLY) ---
 vn_ip_ranges = []
 def load_vn_cidr():
-    global vn_ip_ranges
     cidr_file = os.path.join(os.path.dirname(__file__), "vn-cidr.txt")
     
     # Download if not exists
@@ -284,6 +283,38 @@ def load_vn_cidr():
         logger.info(f"Loaded {len(vn_ip_ranges)} VN IP ranges for offline checking.")
     except Exception as e:
         logger.error(f"Failed to load VN CIDR from file: {e}")
+
+def _is_non_public_ip(ip_str: str) -> bool:
+    if ip_str == "localhost":
+        return True
+    try:
+        ip_obj = ipaddress.ip_address(ip_str)
+        return (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_reserved
+            or ip_obj.is_multicast
+        )
+    except ValueError:
+        return False
+
+def get_client_ip(request: Request) -> str:
+    """Resolve client IP behind proxies, preferring the first public X-Forwarded-For hop."""
+    forwarded_for = request.headers.get("x-forwarded-for", "")
+    if forwarded_for:
+        candidates = [part.strip() for part in forwarded_for.split(",") if part.strip()]
+        for candidate in candidates:
+            if not _is_non_public_ip(candidate):
+                return candidate
+        if candidates:
+            return candidates[0]
+
+    real_ip = request.headers.get("x-real-ip", "").strip()
+    if real_ip:
+        return real_ip
+
+    return request.client.host if request.client else ""
 
 def is_ip_in_vn(ip_str: str) -> bool:
     if ip_str in ["127.0.0.1", "::1", "localhost"] or ip_str.startswith("192.168.") or ip_str.startswith("10."):
@@ -316,15 +347,20 @@ from fastapi.middleware.cors import CORSMiddleware
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],  # Trong production nên thay bằng domain cụ thể
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+IP_EXEMPT_PATHS = {"/health"}
+
 # --- IP GEOLOCATION MIDDLEWARE ---
 @app.middleware("http")
 async def ip_check_middleware(request: Request, call_next):
-    client_ip = request.client.host
+    if request.method == "OPTIONS" or request.url.path in IP_EXEMPT_PATHS:
+        return await call_next(request)
+
+    client_ip = get_client_ip(request)
     if not is_ip_in_vn(client_ip):
         logger.warning(f"Access blocked for non-VN IP: {client_ip}")
         return JSONResponse(status_code=403, content={"detail": "Access Denied: API is only available in Vietnam."})
@@ -349,7 +385,7 @@ async def log_requests(request: Request, call_next):
             "url": str(request.url),
             "status_code": status_code,
             "process_time_ms": round(process_time * 1000, 2),
-            "client_ip": request.client.host if request.client else None
+            "client_ip": get_client_ip(request) or None
         })
     
     return response
@@ -831,7 +867,6 @@ def home(request: Request):
 @app.get("/health")
 @limiter.limit("60/minute")
 def health_check(request: Request):
-    global model
     if model is None:
         return JSONResponse(
             status_code=503,

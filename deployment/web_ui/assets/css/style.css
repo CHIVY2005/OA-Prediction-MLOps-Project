@@ -288,6 +288,75 @@ header h1 {
     display: none !important;
 }
 
+/* Server Status Banner */
+.server-status {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    padding: 0.85rem 1.25rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-color);
+    background: var(--card-bg);
+    box-shadow: var(--shadow-sm);
+    font-size: 0.95rem;
+    font-weight: 500;
+    color: var(--text-main);
+    margin: -1.5rem auto 0;
+    width: fit-content;
+    max-width: 100%;
+}
+
+.server-status .status-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--primary);
+}
+
+.server-status.waking {
+    border-color: rgba(245, 158, 11, 0.35);
+    background: rgba(245, 158, 11, 0.08);
+    color: #92400e;
+}
+
+.server-status.waking .status-dot {
+    background: #f59e0b;
+    animation: pulseStatus 1.4s ease-in-out infinite;
+}
+
+.server-status.ready {
+    border-color: rgba(16, 185, 129, 0.35);
+    background: rgba(16, 185, 129, 0.08);
+    color: #065f46;
+}
+
+.server-status.ready .status-dot {
+    background: var(--success);
+}
+
+.server-status.error {
+    border-color: rgba(239, 68, 68, 0.35);
+    background: rgba(239, 68, 68, 0.08);
+    color: #991b1b;
+}
+
+.server-status.error .status-dot {
+    background: var(--danger);
+}
+
+@keyframes pulseStatus {
+    0%, 100% {
+        opacity: 1;
+        transform: scale(1);
+    }
+    50% {
+        opacity: 0.4;
+        transform: scale(0.8);
+    }
+}
+
 /* Feedback Section */
 .feedback-container {
     background: var(--card-bg);

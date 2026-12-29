@@ -1,4 +1,5 @@
 import io
+import ipaddress
 
 import numpy as np
 import pytest
@@ -282,3 +283,93 @@ def test_feedback_succeeds_for_incorrect_prediction(client, monkeypatch, tmp_pat
     assert expected_path.exists()
     assert expected_path.read_bytes() == b"dummy image data"
     assert not dummy_img.exists()
+
+
+def set_vn_range(monkeypatch, cidr="14.160.0.0/11"):
+    network = ipaddress.ip_network(cidr)
+    monkeypatch.setattr(
+        api,
+        "vn_ip_ranges",
+        [(int(network.network_address), int(network.broadcast_address))],
+    )
+
+
+def test_ip_middleware_uses_x_forwarded_for_vn_ip(client, monkeypatch, tmp_path):
+    set_vn_range(monkeypatch)
+    install_predict_mocks(monkeypatch)
+    temp_temp_dir = tmp_path / "feedback" / "temp"
+    temp_temp_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(api, "TEMP_FEEDBACK_DIR", str(temp_temp_dir))
+
+    response = client.post(
+        "/predict",
+        headers={"X-Forwarded-For": "14.160.10.5, 10.0.0.1"},
+        files={"file": ("scan.jpg", image_bytes(), "image/jpeg")},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "success"
+
+
+def test_ip_middleware_blocks_non_vn_x_forwarded_for_even_with_private_hop(monkeypatch):
+    set_vn_range(monkeypatch)
+    proxy_client = TestClient(api.app, client=("127.0.0.1", 50000))
+
+    response = proxy_client.post(
+        "/predict",
+        headers={"X-Forwarded-For": "10.0.0.1, 8.8.8.8"},
+        files={"file": ("scan.jpg", image_bytes(), "image/jpeg")},
+    )
+
+    assert response.status_code == 403
+    assert "Vietnam" in response.json()["detail"]
+
+
+def test_ip_middleware_allows_health_from_non_vn_ip(client, monkeypatch):
+    set_vn_range(monkeypatch)
+
+    response = client.get(
+        "/health",
+        headers={"X-Forwarded-For": "8.8.8.8"},
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {"status": "unhealthy", "detail": "Model not loaded"}
+
+
+def test_ip_middleware_allows_cors_options_preflight_from_non_vn_ip(client, monkeypatch):
+    set_vn_range(monkeypatch)
+
+    response = client.options(
+        "/predict",
+        headers={
+            "Origin": "https://oa-app.vercel.app",
+            "Access-Control-Request-Method": "POST",
+            "X-Forwarded-For": "8.8.8.8",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.headers.get("access-control-allow-origin") == "*"
+
+
+def test_cors_headers_present_on_predict_from_vercel_origin(client, monkeypatch, tmp_path):
+    set_vn_range(monkeypatch)
+    install_predict_mocks(monkeypatch)
+    temp_temp_dir = tmp_path / "feedback" / "temp"
+    temp_temp_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(api, "TEMP_FEEDBACK_DIR", str(temp_temp_dir))
+
+    response = client.post(
+        "/predict",
+        headers={
+            "Origin": "https://oa-app.vercel.app",
+            "X-Forwarded-For": "14.160.10.5",
+        },
+        files={"file": ("scan.jpg", image_bytes(), "image/jpeg")},
+    )
+
+    assert response.status_code == 200
+    assert response.headers.get("access-control-allow-origin") == "*"
+    assert "access-control-allow-credentials" not in response.headers
+

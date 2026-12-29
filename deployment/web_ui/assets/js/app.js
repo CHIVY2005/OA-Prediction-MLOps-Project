@@ -1,4 +1,21 @@
-const API_URL = "/predict";
+const DEFAULT_REMOTE_API_BASE = "https://bindeptrai-oa-predicton-mlops.hf.space";
+const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1"]);
+
+function resolveApiBase() {
+    if (window.OA_API_BASE !== undefined && window.OA_API_BASE !== null) {
+        return String(window.OA_API_BASE).replace(/\/+$/, "");
+    }
+    const host = window.location.hostname || "";
+    if (!host || LOCAL_HOSTNAMES.has(host) || host.endsWith(".hf.space")) {
+        return "";
+    }
+    return DEFAULT_REMOTE_API_BASE;
+}
+
+const API_BASE = resolveApiBase();
+const API_URL = `${API_BASE}/predict`;
+const FEEDBACK_URL = `${API_BASE}/feedback`;
+const HEALTH_URL = `${API_BASE}/health`;
 
 let currentRequestId = null;
 let currentPrediction = null;
@@ -9,6 +26,8 @@ const uploadSection = document.getElementById('upload-section');
 const loadingContainer = document.getElementById('loading-container');
 const resultSection = document.getElementById('result-section');
 const resetBtn = document.getElementById('reset-btn');
+const serverStatus = document.getElementById('server-status');
+const serverStatusText = document.getElementById('server-status-text');
 
 // Feedback elements
 const feedbackContainer = document.getElementById('feedback-container');
@@ -174,7 +193,7 @@ async function submitFeedback(feedbackType, correctedGrade) {
     if (!currentRequestId) return;
     
     try {
-        const response = await fetch('/feedback', {
+        const response = await fetch(FEEDBACK_URL, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json'
@@ -205,4 +224,76 @@ async function submitFeedback(feedbackType, correctedGrade) {
         if (btnFeedbackYes) btnFeedbackYes.classList.remove('active');
         if (btnFeedbackNo) btnFeedbackNo.classList.remove('active');
     }
+}
+
+function setServerStatus(state, message) {
+    if (!serverStatus || !serverStatusText) return;
+    serverStatus.classList.remove('hidden', 'waking', 'ready', 'error');
+    if (state === 'hidden') {
+        serverStatus.classList.add('hidden');
+        return;
+    }
+    serverStatus.classList.add(state);
+    serverStatusText.textContent = message;
+}
+
+async function checkBackendHealth(attempt = 0, hadDelay = false) {
+    const MAX_ATTEMPTS = 24;
+    const RETRY_DELAY_MS = 5000;
+    const REQUEST_TIMEOUT_MS = 10000;
+
+    let slowTimer = null;
+    let showedWaking = hadDelay;
+
+    if (attempt === 0) {
+        slowTimer = setTimeout(() => {
+            showedWaking = true;
+            setServerStatus('waking', 'Đang kết nối / đánh thức máy chủ AI (có thể mất 30–120s nếu server vừa ngủ)...');
+        }, 1200);
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+    try {
+        const response = await fetch(HEALTH_URL, {
+            method: 'GET',
+            signal: controller.signal
+        });
+        clearTimeout(timeoutId);
+        if (slowTimer) clearTimeout(slowTimer);
+
+        if (response.status === 403) {
+            setServerStatus('error', 'Truy cập bị từ chối: Hệ thống hiện chỉ hỗ trợ tại Việt Nam.');
+            return;
+        }
+
+        const data = await response.json().catch(() => null);
+        if (response.ok && data && data.status === 'healthy') {
+            if (showedWaking) {
+                setServerStatus('ready', 'Máy chủ AI đã sẵn sàng!');
+                setTimeout(() => setServerStatus('hidden', ''), 2500);
+            } else {
+                setServerStatus('hidden', '');
+            }
+            return;
+        }
+    } catch (err) {
+        clearTimeout(timeoutId);
+        if (slowTimer) clearTimeout(slowTimer);
+    }
+
+    showedWaking = true;
+    if (attempt < MAX_ATTEMPTS) {
+        setServerStatus('waking', 'Máy chủ AI đang khởi động, vui lòng chờ trong giây lát...');
+        setTimeout(() => checkBackendHealth(attempt + 1, showedWaking), RETRY_DELAY_MS);
+    } else {
+        setServerStatus('error', 'Không thể kết nối máy chủ AI lúc này. Vui lòng thử tải lại trang sau.');
+    }
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => checkBackendHealth());
+} else {
+    checkBackendHealth();
 }
